@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
 """
-Render the streak / numbers card from data/contributions.json (written daily by
-fetch_contributions.py) as a terminal-window SVG that sits beside jachin-ascii.svg.
-Styled with the Blue Visual System:
-  Midnight #050b14, Deep Navy #091224, Sapphire #1e3a8a, Cyan #38bdf8, Ivory #f0f6fc.
-
-Six stat tiles slide in and their numbers count up to the real value, then a
-monthly-contributions bar chart grows in underneath.
+Render a sleek horizontal Monthly Contribution Velocity & Telemetry card (stats.svg, 860 x 192)
+from data/contributions.json. Replaces the old oversized 840x880 card so it pairs harmoniously
+right underneath the 860px contribution heatmap.
 """
 import datetime
 import json
@@ -17,33 +13,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "data", "contributions.json")
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "stats.svg")
 
-BG = "#050b14"
-BG2 = "#091224"
-TILE = "#081329"
-FRAME = "#1e3a8a"
-MUTED = "#64748b"
-INK = "#f0f6fc"
-GREEN = "#38bdf8"
-BAR = "#1d4ed8"
+W, H = 860, 192
+BG_TOP = "#0a1529"
+BG_BOT = "#050b14"
+TILE = "#071122"
+FRAME = "#1b2f52"
+MUTED = "#7c93b5"
+DIM = "#64748b"
+INK = "#f1f5f9"
+CYAN = "#38bdf8"
+BLUE = "#1d4ed8"
+ICE = "#bae6fd"
 
-W, H = 840, 880                      # == jachin-ascii.svg canvas
-PAD = 20
-TITLEBAR_H = 30
-COLS, ROWS = 2, 3
-GAP = 16
-TILE_W = (W - PAD * 2 - GAP * (COLS - 1)) / COLS
-TILE_H = 150
-TILES_TOP = TITLEBAR_H + PAD + 4
-CHART_TOP = TILES_TOP + ROWS * TILE_H + (ROWS - 1) * GAP + GAP
-
-# timing (seconds)
-TILE_STAGGER = 0.15
-SLIDE_DUR = 0.45
-COUNT_DUR = 1.2
-FRAMES = 16
-BAR_START = TILE_STAGGER * COLS * ROWS + 0.4
-BAR_STAGGER = 0.06
-BAR_DUR = 0.6
+MONO = 'font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"'
+SANS = "font-family=\"ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif\""
 
 
 def short(d):
@@ -51,112 +34,96 @@ def short(d):
     return f"{dt.strftime('%b')} {dt.day}"
 
 
-def span(s):
-    return f'{short(s["start"])} – {short(s["end"])}' if s["length"] else "—"
+def main():
+    data = json.load(open(SRC, encoding="utf-8"))
+    monthly = data["monthly"][-12:]  # Clean 12-month window
+    n_days = len(data["days"])
+    best = data["best_day"]
+    active = data["active_days"]
+    avg = data["avg_per_active_day"]
+    peak = max((m["total"] for m in monthly), default=1) or 1
 
+    css = (
+        "@keyframes grow{to{transform:scaleY(1)}}"
+        ".bar{transform-box:fill-box;transform-origin:bottom;transform:scaleY(0);animation:grow 0.65s cubic-bezier(.2,.8,.2,1) both}"
+        "@media (prefers-reduced-motion: reduce){.bar{transform:none!important;animation:none!important}}"
+    )
 
-data = json.load(open(SRC))
-cur, lng, best = data["current_streak"], data["longest_streak"], data["best_day"]
-n_days = len(data["days"])
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
+        f"<style>{css}</style>",
+        '<defs>'
+        f'<linearGradient id="st-bg" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{BG_TOP}"/><stop offset="1" stop-color="{BG_BOT}"/></linearGradient>'
+        '<linearGradient id="st-bar" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient>'
+        '<linearGradient id="st-peak" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#0284c7"/></linearGradient>'
+        '</defs>',
+        f'<rect width="{W}" height="{H}" rx="12" fill="url(#st-bg)"/>',
+        f'<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="11.5" fill="none" stroke="{FRAME}"/>',
+        # Left header
+        f'<text x="24" y="30" fill="{MUTED}" font-size="10.5" font-weight="700" letter-spacing="1.1" {MONO}>'
+        f'MONTHLY VELOCITY &#183; <tspan fill="{CYAN}">12 MONTHS</tspan></text>',
+    ]
 
-# (label, value, suffix, caption, accent)
-tiles = [
-    ("current streak", cur["length"], " days", span(cur), GREEN),
-    ("longest streak", lng["length"], " days", span(lng), INK),
-    ("contributions", data["total_contributions"], "", "in the last year", INK),
-    ("active days", data["active_days"], f" / {n_days}", f'{data["active_days"] / n_days:.0%} of the year', INK),
-    ("best day", best["count"], "", short(best["date"]), INK),
-    ("avg / active day", data["avg_per_active_day"], "", "contributions", INK),
-]
+    # Plot area (left ~560px)
+    pl, pr = 24, 592
+    pt, pb = 54, 152
+    # Subtle horizontal gridlines
+    for frac in (0.0, 0.5, 1.0):
+        gy = pb - (pb - pt) * frac
+        parts.append(f'<line x1="{pl}" y1="{gy:.1f}" x2="{pr}" y2="{gy:.1f}" stroke="{FRAME}" stroke-opacity="0.45" stroke-dasharray="2,4"/>')
 
-
-def fmt(v, like):
-    return f"{v:,.1f}" if isinstance(like, float) else f"{int(round(v)):,}"
-
-
-parts = [
-    f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
-    f'font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">',
-    '<style>'
-    f'.t{{opacity:0;animation:in {SLIDE_DUR}s ease-out both}}'
-    '@keyframes in{0%{opacity:0;transform:translateY(14px)}100%{opacity:1;transform:translateY(0)}}'
-    f'.b{{transform-box:fill-box;transform-origin:bottom;transform:scaleY(0);animation:grow {BAR_DUR}s ease-out both}}'
-    '@keyframes grow{to{transform:scaleY(1)}}'
-    '@media (prefers-reduced-motion: reduce){.t,.b{opacity:1!important;transform:none!important;animation:none!important}}'
-    '</style>',
-    f'<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">'
-    f'<stop offset="0" stop-color="{BG2}"/><stop offset="1" stop-color="{BG}"/></linearGradient></defs>',
-    f'<rect width="{W}" height="{H}" rx="12" fill="url(#bg)"/>',
-    f'<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="12" fill="none" stroke="{FRAME}" stroke-opacity="0.6"/>',
-    f'<line x1="0" y1="{TITLEBAR_H}" x2="{W}" y2="{TITLEBAR_H}" stroke="{FRAME}" stroke-opacity="0.4"/>',
-]
-for i, dot in enumerate(["#ff5f56", "#ffbd2e", "#27c93f"]):
-    parts.append(f'<circle cx="{PAD + i*16}" cy="{TITLEBAR_H/2}" r="5" fill="{dot}"/>')
-parts.append(f'<text x="{W/2}" y="{TITLEBAR_H/2 + 4}" fill="{MUTED}" font-size="12" '
-             f'text-anchor="middle">jachin@github: ~$ ./stats.sh</text>')
-
-# ---- stat tiles ----------------------------------------------------------
-for i, (label, value, suffix, caption, accent) in enumerate(tiles):
-    col, row = i % COLS, i // COLS
-    x = PAD + col * (TILE_W + GAP)
-    y = TILES_TOP + row * (TILE_H + GAP)
-    start = i * TILE_STAGGER
-    count_start = start + SLIDE_DUR * 0.6
-
-    parts.append(f'<g class="t" style="animation-delay:{start:.2f}s">')
-    parts.append(f'<rect x="{x:.1f}" y="{y}" width="{TILE_W:.1f}" height="{TILE_H}" rx="10" '
-                 f'fill="{TILE}" stroke="{FRAME}" stroke-opacity="0.5"/>')
-    parts.append(f'<text x="{x+24:.1f}" y="{y+40}" fill="{MUTED}" font-size="22">$ {label}</text>')
-
-    # count-up frames: ease-out so it decelerates into the real number
-    num_y = y + 100
-    for k in range(1, FRAMES + 1):
-        p = k / FRAMES
-        v = value * (1 - (1 - p) ** 3)
-        t_on = count_start + COUNT_DUR * (k - 1) / FRAMES
-        t_off = count_start + COUNT_DUR * k / FRAMES
-        anim = f'<set attributeName="opacity" to="1" begin="{t_on:.3f}s"/>'
-        if k < FRAMES:
-            anim += f'<set attributeName="opacity" to="0" begin="{t_off:.3f}s"/>'
+    slot = (pr - pl) / len(monthly)
+    bar_w = slot * 0.56
+    for i, m in enumerate(monthly):
+        bh = max(3, (pb - pt) * m["total"] / peak) if m["total"] > 0 else 2
+        bx = pl + i * slot + (slot - bar_w) / 2
+        is_peak = m["total"] == peak and peak > 0
+        fill = "url(#st-peak)" if is_peak else ("url(#st-bar)" if m["total"] > 0 else "#10203b")
+        delay = 0.08 + i * 0.045
         parts.append(
-            f'<text x="{x+24:.1f}" y="{num_y}" opacity="0" font-size="54" font-weight="700" fill="{accent}">'
-            f'{fmt(v, value)}<tspan font-size="24" font-weight="400" fill="{MUTED}">{suffix}</tspan>'
-            f'{anim}</text>'
+            f'<rect class="bar" x="{bx:.1f}" y="{pb - bh:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" '
+            f'rx="3.5" fill="{fill}" style="animation-delay:{delay:.2f}s">'
+            f'<title>{m["month"]}: {m["total"]} contributions</title></rect>'
         )
-    parts.append(f'<text x="{x+24:.1f}" y="{y+132}" fill="{MUTED}" font-size="20">{caption}</text>')
-    parts.append('</g>')
+        mon = datetime.date.fromisoformat(m["month"] + "-01").strftime("%b")
+        parts.append(
+            f'<text x="{bx + bar_w/2:.1f}" y="172" fill="{INK if is_peak else DIM}" '
+            f'font-size="9.5" text-anchor="middle" {MONO}>{mon}</text>'
+        )
+        if is_peak:
+            parts.append(
+                f'<text x="{bx + bar_w/2:.1f}" y="{pb - bh - 7:.1f}" fill="{ICE}" '
+                f'font-size="9.5" font-weight="700" text-anchor="middle" {MONO}>{peak:,}</text>'
+            )
 
-# ---- monthly bars --------------------------------------------------------
-monthly = data["monthly"]
-chart_x, chart_w = PAD, W - PAD * 2
-chart_h = H - PAD - CHART_TOP
-parts.append(f'<g class="t" style="animation-delay:{BAR_START - 0.3:.2f}s">')
-parts.append(f'<rect x="{chart_x}" y="{CHART_TOP}" width="{chart_w}" height="{chart_h}" rx="10" '
-             f'fill="{TILE}" stroke="{FRAME}" stroke-opacity="0.5"/>')
-parts.append(f'<text x="{chart_x+24}" y="{CHART_TOP+40}" fill="{MUTED}" font-size="22">$ contributions / month</text>')
-parts.append('</g>')
+    # Vertical divider separating chart & summary tiles
+    parts.append(f'<line x1="612" y1="22" x2="612" y2="{H-22}" stroke="{FRAME}" stroke-opacity="0.7"/>')
 
-plot_top = CHART_TOP + 64
-plot_bot = CHART_TOP + chart_h - 40
-plot_l, plot_r = chart_x + 24, chart_x + chart_w - 24
-slot = (plot_r - plot_l) / len(monthly)
-bar_w = slot * 0.62
-peak = max(m["total"] for m in monthly) or 1
-for i, m in enumerate(monthly):
-    h = max(2, (plot_bot - plot_top) * m["total"] / peak)
-    bx = plot_l + i * slot + (slot - bar_w) / 2
-    fill = GREEN if m["total"] == peak else BAR
-    delay = BAR_START + i * BAR_STAGGER
-    parts.append(f'<rect class="b" x="{bx:.1f}" y="{plot_bot - h:.1f}" width="{bar_w:.1f}" height="{h:.1f}" '
-                 f'rx="3" fill="{fill}" style="animation-delay:{delay:.2f}s"/>')
-    mon = datetime.date.fromisoformat(m["month"] + "-01").strftime("%b")[0]
-    parts.append(f'<text x="{bx + bar_w/2:.1f}" y="{plot_bot + 28}" fill="{MUTED}" font-size="18" '
-                 f'text-anchor="middle">{mon}</text>')
-    if m["total"] == peak:
-        parts.append(f'<text class="t" style="animation-delay:{delay + BAR_DUR:.2f}s" x="{bx + bar_w/2:.1f}" '
-                     f'y="{plot_bot - h - 10:.1f}" fill="{INK}" font-size="18" text-anchor="middle">{peak:,}</text>')
+    # 3 crisp stacked telemetry tiles on right (x=632..836)
+    tiles = [
+        ("ACTIVE DAYS", f"{active}", f"/ {n_days} ({active / n_days:.0%})", CYAN),
+        ("AVG / ACTIVE DAY", f"{avg:.1f}", "contributions", "#60a5fa"),
+        ("PEAK DAY", f"{best['count']}", f"on {short(best['date'])}", ICE),
+    ]
+    ty = 22
+    for label, val, note, accent in tiles:
+        parts.append(
+            f'<rect x="632" y="{ty}" width="204" height="44" rx="8" fill="{TILE}" stroke="{FRAME}" stroke-opacity="0.8"/>'
+            f'<text x="646" y="{ty + 17}" fill="{DIM}" font-size="8.8" font-weight="600" letter-spacing="0.8" {MONO}>{label}</text>'
+            f'<text x="646" y="{ty + 35}" fill="{INK}" font-size="16" font-weight="700" {SANS}>{val}</text>'
+            f'<text x="822" y="{ty + 34}" fill="{accent}" font-size="10" font-weight="600" text-anchor="end" {MONO}>{note}</text>'
+        )
+        ty += 52
 
-parts.append('</svg>')
-svg = "".join(parts)
-open(OUT, "w", encoding="utf-8").write(svg)
-print(f"wrote {OUT}: {W} x {H}, {len(svg)//1024} KB")
+    parts.append("</svg>")
+    svg = "".join(parts)
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(svg)
+    print(f"wrote {OUT} ({W}x{H}, {len(svg)/1024:.1f} KB)")
+
+
+if __name__ == "__main__":
+    main()

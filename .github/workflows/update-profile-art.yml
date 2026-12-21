@@ -1,6 +1,6 @@
 name: Update profile art
 
-# Refreshes the contribution heatmap SVG daily from real GitHub public data.
+# Refreshes live contribution data and all data-driven SVGs daily from public GitHub data.
 # Runs daily on schedule, on manual trigger, and on push to main.
 
 on:
@@ -31,14 +31,17 @@ jobs:
           GH_PROFILE_USER: jachinsamuel
         run: python scripts/fetch_contributions.py
 
+      - name: Render highlights KPI strip SVG
+        run: python scripts/render_highlights_svg.py
+
       - name: Render animated contribution heatmap SVG
         run: python scripts/render_heatmap_svg.py
 
-      - name: Render streak and stats SVG
+      - name: Render monthly velocity SVG
         run: python scripts/render_stats_svg.py
 
       - name: Commit updated art
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: "chore: refresh contribution art [skip ci]"
-          file_pattern: "data/contributions.json contrib-heatmap.svg stats.svg"
+          file_pattern: "data/contributions.json contrib-heatmap.svg stats.svg assets/highlights.svg"

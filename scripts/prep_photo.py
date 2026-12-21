@@ -1,85 +1,115 @@
 #!/usr/bin/env python3
 """
-Prepare portrait photo for ultra-clean, recognizable ASCII art:
-  1. Remove slate-blue studio backdrop cleanly using HSV + color-difference isolation.
-  2. Morphologically clean foreground and keep connected subject (hair, face, neck, shirt, blazer).
-  3. Crop centered headshot portrait (y: 15..420, x: 80..380) so face fills 75% of the frame.
-  4. Apply CLAHE local contrast + gentle unsharp mask to bring out eyes, eyebrows, nose, and lips.
-  5. Composite onto pure white (255) so the background maps cleanly to blank spaces.
+Prepare portrait photo (assets/avatar.png) for crisp, faithful true-color ASCII art:
+  1. Detect slate-blue studio backdrop using calibrated HSV + (B - R) separation.
+  2. Flood-fill ONLY border-connected background components so dark blazer shadows
+     are NEVER misclassified as background.
+  3. Trim 1px inward + feather + color-decontaminate blue rim spill.
+  4. Apply gentle LAB luminance CLAHE + unsharp mask (preserving natural skin & cloth tones).
+  5. Frame balanced portrait crop (head, hair, neck, white collar, charcoal blazer shoulders).
 
-Output: source-prepped.png (consumed by make_ascii_svg.py)
+Outputs:
+  - source-color.png   (RGBA cutout used by true-color ASCII generators)
+  - source-prepped.png (grayscale white-backed cutout for compatibility)
 """
 import os
 import sys
 import cv2
 import numpy as np
+from PIL import Image, ImageEnhance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INP = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "assets", "avatar.png")
-OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "source-prepped.png")
+OUT_COLOR = os.path.join(HERE, "..", "source-color.png")
+OUT_GRAY = os.path.join(HERE, "..", "source-prepped.png")
 
 
 def prep():
-    img = cv2.imread(INP)
-    if img is None:
+    img_bgr = cv2.imread(INP)
+    if img_bgr is None:
         print(f"Error: Could not read image at {INP}", file=sys.stderr)
         sys.exit(1)
 
-    h, w = img.shape[:2]
-
-    # 1. Clean backdrop isolation (slate-blue backdrop detection)
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    b, g, r = cv2.split(img.astype(np.float32))
-
-    hue = hsv[:, :, 0]
-    sat = hsv[:, :, 1]
+    h, w = img_bgr.shape[:2]
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    b, g, r = cv2.split(img_bgr.astype(np.float32))
+    hue, sat = hsv[:, :, 0], hsv[:, :, 1]
     b_minus_r = b - r
 
-    is_bg = (hue >= 95) & (hue <= 128) & (sat >= 52) & (b_minus_r >= 15)
+    # Measured separation:
+    #   Studio backdrop: hue ~106-107, sat ~93-104, b-r ~+26..+29
+    #   Dark blazer:     hue ~113-120, sat ~25-50,  b-r ~+6..+12
+    cand_bg = (hue >= 96) & (hue <= 116) & (sat >= 62) & (b_minus_r >= 18)
+    is_skin = (r > g) & (g > b) & ((r - b) > 12)
+    cand_bg = (cand_bg & (~is_skin)).astype(np.uint8)
+
+    # Keep ONLY background components connected to top, left, or right image borders
+    _, labels_cc = cv2.connectedComponents(cand_bg)
+    border_labels = (
+        set(np.unique(labels_cc[0, :]))
+        | set(np.unique(labels_cc[:, 0]))
+        | set(np.unique(labels_cc[:, w - 1]))
+    )
+    border_labels.discard(0)
+    is_bg = np.isin(labels_cc, list(border_labels))
 
     fg = (~is_bg).astype(np.uint8) * 255
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, kernel)
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, k_close)
 
-    # Keep only the main connected person component
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg)
-    main_label = 0
-    max_area = 0
-    for i in range(1, num_labels):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area > max_area:
-            max_area = area
-            main_label = i
+    # Keep main connected subject contour filled solidly
+    contours, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    main_c = max(contours, key=cv2.contourArea)
+    filled = np.zeros_like(fg)
+    cv2.drawContours(filled, [main_c], -1, 255, thickness=cv2.FILLED)
 
-    person_mask = (labels == main_label).astype(np.uint8) * 255
-    contours, _ = cv2.findContours(person_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    filled_mask = np.zeros_like(person_mask)
-    cv2.drawContours(filled_mask, contours, -1, 255, thickness=cv2.FILLED)
+    # Erode 1px + gentle feather to remove blue studio edge halo while keeping bottom flush
+    k_er = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    inner = cv2.erode(filled, k_er, iterations=1)
+    inner[h - 3 :, :] = filled[h - 3 :, :]
+    inner[:, :2] = filled[:, :2]
+    inner[:, w - 2 :] = filled[:, w - 2 :]
+    alpha = cv2.GaussianBlur(inner.astype(np.float32) / 255.0, (0, 0), 0.9)
+    alpha[h - 1, :] = filled[h - 1, :] / 255.0
 
-    # 2. Crop headshot portrait to maximize face resolution
-    # Focus tightly on head, face, neck, collar, and top of blazer
-    crop_y0, crop_y1 = 15, 420
-    crop_x0, crop_x1 = 80, 380
+    # Suppress blue spill right at outer silhouette edge
+    edge = (alpha > 0.01) & (alpha < 0.97)
+    b_clean = np.where(edge, np.minimum(b, (r + g) * 0.50), b)
+    bgr_clean = np.clip(np.stack([b_clean, g, r], axis=-1), 0, 255).astype(np.uint8)
 
-    cropped_img = img[crop_y0:crop_y1, crop_x0:crop_x1]
-    cropped_mask = filled_mask[crop_y0:crop_y1, crop_x0:crop_x1]
+    # Gentle LAB luminance enhancement (keeps true natural skin/hair/shirt/blazer colors)
+    lab = cv2.cvtColor(bgr_clean, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=1.45, tileGridSize=(6, 6))
+    l_enh = clahe.apply(l_ch)
+    l_mix = np.clip(l_ch.astype(np.float32) * 0.50 + l_enh.astype(np.float32) * 0.50, 0, 255).astype(np.uint8)
+    l_blur = cv2.GaussianBlur(l_mix, (0, 0), 1.0)
+    l_sharp = np.clip(cv2.addWeighted(l_mix, 1.32, l_blur, -0.32, 0), 0, 255).astype(np.uint8)
+    enh_bgr = cv2.cvtColor(cv2.merge([l_sharp, a_ch, b_ch]), cv2.COLOR_LAB2BGR)
+    enh_rgb = cv2.cvtColor(enh_bgr, cv2.COLOR_BGR2RGB)
 
-    # 3. Grayscale & CLAHE local contrast enhancement
-    gray = cv2.cvtColor(cropped_img, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(6, 6))
-    enhanced = clahe.apply(gray)
+    # Balanced portrait crop (headroom + wavy hair + full face + crisp collar + blazer shoulders)
+    cy0, cy1 = 18, 460
+    cx0, cx1 = 42, 418
+    crop_rgb = enh_rgb[cy0:cy1, cx0:cx1]
+    crop_alpha = alpha[cy0:cy1, cx0:cx1]
 
-    # 4. Crisp edge sharpening for distinct eyes, eyebrows, and smile
-    gaussian = cv2.GaussianBlur(enhanced, (0, 0), 1.0)
-    sharp = cv2.addWeighted(enhanced, 1.4, gaussian, -0.4, 0)
+    pil_rgb = Image.fromarray(crop_rgb)
+    pil_rgb = ImageEnhance.Color(pil_rgb).enhance(1.10)
+    pil_rgb = ImageEnhance.Contrast(pil_rgb).enhance(1.06)
+    pil_rgb = ImageEnhance.Brightness(pil_rgb).enhance(1.04)
+    crop_rgb = np.array(pil_rgb)
 
-    # 5. Composite onto pure white (255)
-    feathered = cv2.GaussianBlur(cropped_mask.astype(np.float32) / 255.0, (0, 0), 0.8)
-    out = sharp.astype(np.float32) * feathered + 255.0 * (1.0 - feathered)
-    out = np.clip(out, 0, 255).astype(np.uint8)
+    rgba = np.dstack([crop_rgb, np.clip(crop_alpha * 255.0, 0, 255).astype(np.uint8)])
+    Image.fromarray(rgba, mode="RGBA").save(OUT_COLOR)
 
-    cv2.imwrite(OUT, out)
-    print(f"Successfully prepped portrait -> {OUT} ({out.shape[1]}x{out.shape[0]})")
+    # Also write grayscale white-backed copy for backwards compatibility
+    gray = cv2.cvtColor(cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2GRAY)
+    gray_out = np.clip(gray.astype(np.float32) * crop_alpha + 255.0 * (1.0 - crop_alpha), 0, 255).astype(np.uint8)
+    cv2.imwrite(OUT_GRAY, gray_out)
+
+    print(f"wrote {OUT_COLOR} ({rgba.shape[1]}x{rgba.shape[0]} RGBA)")
+    print(f"wrote {OUT_GRAY} ({gray_out.shape[1]}x{gray_out.shape[0]} L)")
 
 
 if __name__ == "__main__":

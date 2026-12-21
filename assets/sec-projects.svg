@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 34" width="860" height="34">
+  <defs>
+    <linearGradient id="sl-02" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#1b2f52" stop-opacity="0.25"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="7" width="28" height="20" rx="5" fill="#0b1a36" stroke="#1e3a8a" stroke-width="0.9"/>
+  <text x="14" y="20.5" fill="#38bdf8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" text-anchor="middle">02</text>
+  <text x="39" y="21" fill="#f1f5f9" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1.4">SELECTED ENGINEERING SYSTEMS</text>
+  <line x1="283" y1="17" x2="774" y2="17" stroke="url(#sl-02)" stroke-width="1"/>
+  <rect x="790" y="8" width="70" height="18" rx="9" fill="#081326" stroke="#1b2f52" stroke-width="0.8"/>
+  <text x="825" y="20" fill="#64748b" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="600" letter-spacing="0.7" text-anchor="middle">5 SHIPPED</text>
+</svg>
